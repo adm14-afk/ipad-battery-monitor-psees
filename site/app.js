@@ -41,22 +41,19 @@
     }
     .cart-tab.active .badge { background: #fff; color: var(--brand, #1f6f5c); }
 
-    /* 關鍵修正：解除原版 main 的左右雙欄限制，讓單車看板吃滿 100% 頁面寬度 */
-    body.single-cart-mode main,
-    body.single-cart-mode .wrap,
-    body.single-cart-mode .container {
+    /* 單車模式：強制解除所有外層容器的寬度與雙欄 Grid 限制 */
+    body.single-cart-mode .sc-full-width {
       display: block !important;
+      width: 100% !important;
       max-width: 1440px !important;
-      width: calc(100vw - 32px) !important;
       margin-left: auto !important;
       margin-right: auto !important;
+      grid-column: 1 / -1 !important;
     }
-    body.single-cart-mode #carts,
-    body.single-cart-mode #cartsPanel,
-    body.single-cart-mode section {
+    body.single-cart-mode #carts {
+      display: block !important;
       width: 100% !important;
       max-width: 100% !important;
-      grid-column: 1 / -1 !important;
     }
     body.single-cart-mode #tiles,
     body.single-cart-mode .legend,
@@ -123,17 +120,16 @@
     .sc-cell.stale { opacity: 0.62; border-style: dashed; background: #f1f5f9; }
 
     .sc-slot-no {
-      font-size: 0.78rem; font-weight: 800; color: #334155;
+      font-size: 0.8rem; font-weight: 800; color: #334155;
       background: #e2e8f0; padding: 1px 6px; border-radius: 999px;
-      line-height: 1.25; white-space: nowrap; max-width: 92%;
+      line-height: 1.25; white-space: nowrap; max-width: 94%;
       overflow: hidden; text-overflow: ellipsis;
     }
     .sc-cell.crit .sc-slot-no { background: #fecaca; color: #991b1b; }
     .sc-cell.flag .sc-slot-no { background: #fde68a; color: #92400e; }
 
-    /* 電池圖示 */
     .sc-batt-icon {
-      width: 68%; max-width: 40px; min-width: 24px; height: 16px;
+      width: 68%; max-width: 42px; min-width: 24px; height: 16px;
       border: 1.5px solid #475569; border-radius: 4px;
       padding: 1.5px; position: relative; background: #fff; display: flex; align-items: center;
     }
@@ -147,7 +143,7 @@
     }
 
     .sc-pct {
-      font-size: 0.96rem; font-weight: 800; color: #0f172a; line-height: 1.1;
+      font-size: 0.98rem; font-weight: 800; color: #0f172a; line-height: 1.1;
       font-variant-numeric: tabular-nums; white-space: nowrap;
     }
     .sc-cell.crit .sc-pct { color: #dc2626; }
@@ -159,7 +155,6 @@
       padding: 1px 4px; border-radius: 4px; white-space: nowrap; line-height: 1.15;
     }
 
-    /* 手機直式窄螢幕才啟用橫向滑動，避免擠壓變形 */
     @media (max-width: 768px) {
       .sc-scroll-wrap { overflow-x: auto; padding-bottom: 4px; }
       .sc-row-grid { min-width: 820px; }
@@ -176,12 +171,18 @@
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } }
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  function markAdminSections() {
+  // 動態把 #carts 一路往上的所有外層容器加上全寬標記，徹底解除原版 CSS 窄欄限制
+  function setupLayoutClasses() {
+    let el = $('#carts')?.parentElement;
+    while (el && el !== document.body && el !== document.documentElement) {
+      el.classList.add('sc-full-width');
+      el = el.parentElement;
+    }
     ['#todoList', '#staleList'].forEach((sel) => {
       const sec = $(sel)?.closest('section');
       if (sec) sec.classList.add('sc-hide-sec');
     });
-    document.querySelectorAll('details').forEach((el) => el.classList.add('sc-hide-sec'));
+    document.querySelectorAll('details').forEach((d) => d.classList.add('sc-hide-sec'));
   }
 
   function resolveSelectedCart() {
@@ -272,7 +273,7 @@
       const valid = new Set(data.devices.map(doneKey));
       done = Object.fromEntries(Object.entries(done).filter(([k]) => valid.has(k)));
       save(DONE_KEY, done);
-      markAdminSections();
+      setupLayoutClasses();
       render();
     } catch (e) {
       if (st) st.className = 'status error';
