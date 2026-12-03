@@ -5,7 +5,7 @@
   const PREF_KEY = 'ipadBatt.pref.v1';
   const REFRESH_MS = 5 * 60 * 1000;
   const STALE_DATA_MIN = 70;
-  const APP_VERSION = '1.4.13';
+  const APP_VERSION = '1.4.14';
   const FLAG = {
     critical: { t: '電量危險', s: '危', c: 'var(--crit)' },
     low: { t: '電量偏低', s: '偏低', c: 'var(--low)' },
@@ -41,14 +41,22 @@
     }
     .cart-tab.active .badge { background: #fff; color: var(--brand, #1f6f5c); }
 
-    /* 單車模式：讓外層容器與頁面同寬，16 格完整塞進一屏免拖拉 */
+    /* 關鍵修正：解除原版 main 的左右雙欄限制，讓單車看板吃滿 100% 頁面寬度 */
     body.single-cart-mode main,
     body.single-cart-mode .wrap,
     body.single-cart-mode .container {
-      max-width: 1360px !important;
-      width: calc(100vw - 24px) !important;
-      padding-left: 8px !important;
-      padding-right: 8px !important;
+      display: block !important;
+      max-width: 1440px !important;
+      width: calc(100vw - 32px) !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+    }
+    body.single-cart-mode #carts,
+    body.single-cart-mode #cartsPanel,
+    body.single-cart-mode section {
+      width: 100% !important;
+      max-width: 100% !important;
+      grid-column: 1 / -1 !important;
     }
     body.single-cart-mode #tiles,
     body.single-cart-mode .legend,
@@ -60,17 +68,18 @@
     }
 
     .single-cart-board {
-      background: #fff; border-radius: 16px; padding: 14px;
+      background: #fff; border-radius: 16px; padding: 18px;
       box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06); border: 1px solid #e2e8f0;
+      width: 100%; box-sizing: border-box;
     }
     .sc-header {
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 10px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0;
+      gap: 10px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid #e2e8f0;
     }
-    .sc-title-group h2 { margin: 0; font-size: 1.35rem; color: #0f172a; display: flex; align-items: center; gap: 8px; }
-    .sc-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .sc-title-group h2 { margin: 0; font-size: 1.4rem; color: #0f172a; display: flex; align-items: center; gap: 8px; }
+    .sc-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .sc-pill {
-      font-size: 0.8rem; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+      font-size: 0.82rem; font-weight: 600; padding: 3px 10px; border-radius: 999px;
       background: #f1f5f9; color: #334155;
     }
     .sc-pill.ok { background: #dcfce7; color: #166534; }
@@ -79,83 +88,81 @@
     .sc-pill.stale { background: #e2e8f0; color: #475569; }
     .sc-toggle-admin {
       appearance: none; border: 1px solid #cbd5e1; background: #f8fafc; color: #475569;
-      border-radius: 10px; padding: 5px 11px; font-size: 0.82rem; cursor: pointer;
+      border-radius: 10px; padding: 6px 12px; font-size: 0.85rem; cursor: pointer;
     }
     .sc-toggle-admin:hover { background: #f1f5f9; color: #0f172a; }
 
-    .sc-two-rows { display: flex; flex-direction: column; gap: 12px; }
+    .sc-two-rows { display: flex; flex-direction: column; gap: 14px; }
     .sc-row-box {
-      background: #f8fafc; padding: 10px; border-radius: 12px; border: 1px solid #e2e8f0;
+      background: #f8fafc; padding: 12px; border-radius: 12px; border: 1px solid #e2e8f0;
     }
     .sc-row-title {
-      font-size: 0.86rem; font-weight: 700; color: #475569;
-      padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px dashed #cbd5e1;
+      font-size: 0.9rem; font-weight: 700; color: #475569;
+      padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px dashed #cbd5e1;
       display: flex; justify-content: space-between; align-items: center;
     }
 
-    /* 16 格自適應等寬一字排開（電腦與平板免左右拖拉） */
+    /* 16 格全寬均分一字排開 */
     .sc-row-grid {
       display: grid;
       grid-template-columns: repeat(16, minmax(0, 1fr));
-      gap: 4px;
+      gap: 6px;
       width: 100%;
     }
 
     .sc-cell {
       appearance: none; background: #fff; border: 1.5px solid #e2e8f0;
-      border-radius: 8px; padding: 6px 1px 5px; cursor: pointer;
-      display: flex; flex-direction: column; align-items: center; gap: 3px;
-      transition: transform 0.12s ease, box-shadow 0.12s ease;
-      text-align: center; min-width: 0; overflow: hidden;
+      border-radius: 10px; padding: 8px 2px 6px; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      gap: 4px; transition: transform 0.12s ease, box-shadow 0.12s ease;
+      text-align: center; min-width: 0;
     }
-    .sc-cell:hover { transform: translateY(-2px); box-shadow: 0 4px 10px rgba(15,23,42,0.1); z-index: 2; }
+    .sc-cell:hover { transform: translateY(-2px); box-shadow: 0 5px 12px rgba(15,23,42,0.1); z-index: 2; }
     .sc-cell.flag { border-color: var(--o, var(--low)); background: #fffbeb; }
     .sc-cell.crit { border-color: var(--crit); background: #fef2f2; }
     .sc-cell.stale { opacity: 0.62; border-style: dashed; background: #f1f5f9; }
 
     .sc-slot-no {
-      font-size: clamp(0.68rem, 0.95vw, 0.8rem);
-      font-weight: 800; color: #334155;
-      background: #e2e8f0; padding: 1px 5px; border-radius: 999px; line-height: 1.2;
+      font-size: 0.78rem; font-weight: 800; color: #334155;
+      background: #e2e8f0; padding: 1px 6px; border-radius: 999px;
+      line-height: 1.25; white-space: nowrap; max-width: 92%;
+      overflow: hidden; text-overflow: ellipsis;
     }
     .sc-cell.crit .sc-slot-no { background: #fecaca; color: #991b1b; }
     .sc-cell.flag .sc-slot-no { background: #fde68a; color: #92400e; }
 
-    /* 自適應比例電池圖示 */
+    /* 電池圖示 */
     .sc-batt-icon {
-      width: 68%; max-width: 34px; min-width: 22px; height: 14px;
-      border: 1.5px solid #475569; border-radius: 3px;
-      padding: 1px; position: relative; background: #fff; display: flex; align-items: center;
+      width: 68%; max-width: 40px; min-width: 24px; height: 16px;
+      border: 1.5px solid #475569; border-radius: 4px;
+      padding: 1.5px; position: relative; background: #fff; display: flex; align-items: center;
     }
     .sc-batt-icon::after {
-      content: ''; position: absolute; right: -3.5px; top: 50%; transform: translateY(-50%);
-      width: 2px; height: 6px; background: #475569; border-radius: 0 1.5px 1.5px 0;
+      content: ''; position: absolute; right: -4px; top: 50%; transform: translateY(-50%);
+      width: 2.5px; height: 7px; background: #475569; border-radius: 0 1.5px 1.5px 0;
     }
     .sc-batt-fill {
       height: 100%; width: calc(var(--p, 0) * 1%); background: var(--c, var(--ok));
-      border-radius: 1.5px; transition: width 0.3s ease;
+      border-radius: 2px; transition: width 0.3s ease;
     }
 
     .sc-pct {
-      font-size: clamp(0.76rem, 1.15vw, 0.98rem);
-      font-weight: 800; color: #0f172a; line-height: 1.1;
-      font-variant-numeric: tabular-nums;
+      font-size: 0.96rem; font-weight: 800; color: #0f172a; line-height: 1.1;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
     }
     .sc-cell.crit .sc-pct { color: #dc2626; }
     .sc-ago {
-      font-size: clamp(0.58rem, 0.78vw, 0.66rem);
-      color: #64748b; white-space: nowrap; line-height: 1.1;
+      font-size: 0.68rem; color: #64748b; white-space: nowrap; line-height: 1.1;
     }
     .sc-badge-tag {
-      font-size: clamp(0.56rem, 0.75vw, 0.64rem);
-      font-weight: 700; color: #fff; background: var(--o, var(--low));
-      padding: 1px 3px; border-radius: 3px; white-space: nowrap; line-height: 1.1;
+      font-size: 0.66rem; font-weight: 700; color: #fff; background: var(--o, var(--low));
+      padding: 1px 4px; border-radius: 4px; white-space: nowrap; line-height: 1.15;
     }
 
-    /* 僅在極窄手機直式螢幕才開啟橫向捲動，避免字太小看不清 */
-    @media (max-width: 640px) {
+    /* 手機直式窄螢幕才啟用橫向滑動，避免擠壓變形 */
+    @media (max-width: 768px) {
       .sc-scroll-wrap { overflow-x: auto; padding-bottom: 4px; }
-      .sc-row-grid { min-width: 720px; }
+      .sc-row-grid { min-width: 820px; }
     }
     @media print {
       .cart-tabs-wrap, .sc-toggle-admin { display: none !important; }
@@ -219,7 +226,6 @@
     const d = Math.round(m / 1440);
     return d < 60 ? `${d} 天前` : `${Math.round(d / 30)} 個月前`;
   }
-  // 單排 16 格專用超精簡時間（避免字太長擠爆窄格）
   function shortAgo(iso) {
     if (!iso) return '未回報';
     const m = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
