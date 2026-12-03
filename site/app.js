@@ -5,7 +5,7 @@
   const PREF_KEY = 'ipadBatt.pref.v1';
   const REFRESH_MS = 5 * 60 * 1000;
   const STALE_DATA_MIN = 70;
-  const APP_VERSION = '1.4.7'; // 改版時同步改 sw.js、version.json、index.html 的 ?v=
+  const APP_VERSION = '1.4.8'; // 改版時同步改 sw.js、version.json、index.html 的 ?v=
   const FLAG = {
     critical: { t: '電量危險', c: 'var(--crit)' },
     low: { t: '電量偏低', c: 'var(--low)' },
@@ -22,7 +22,7 @@
   const initCartParam = new URLSearchParams(location.search).get('cart');
   let selectedCart = initCartParam ? initCartParam.trim() : 'ALL';
 
-  // 注入分車頁籤與單車大格視覺排列樣式
+  // 注入分車頁籤與單車「左右二排」視覺排列樣式
   const customStyle = document.createElement('style');
   customStyle.textContent = `
     .cart-tabs-wrap { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px; align-items: center; }
@@ -43,7 +43,7 @@
     }
     .cart-tab.active .badge { background: #fff; color: var(--brand, #1f6f5c); }
 
-    /* 單車模式：仿瓦特老師單車極簡大格子排版 */
+    /* 單車模式：極簡雙排對照排版 */
     body.single-cart-mode #tiles,
     body.single-cart-mode .legend,
     body.single-cart-mode section:has(#todoList),
@@ -57,17 +57,17 @@
     }
 
     .single-cart-board {
-      background: #fff; border-radius: 18px; padding: 20px;
+      background: #fff; border-radius: 18px; padding: 18px;
       box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06); border: 1px solid #e2e8f0;
     }
     .sc-header {
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 12px; padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid #e2e8f0;
+      gap: 12px; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid #e2e8f0;
     }
-    .sc-title-group h2 { margin: 0; font-size: 1.55rem; color: #0f172a; display: flex; align-items: center; gap: 10px; }
-    .sc-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .sc-title-group h2 { margin: 0; font-size: 1.45rem; color: #0f172a; display: flex; align-items: center; gap: 8px; }
+    .sc-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .sc-pill {
-      font-size: 0.85rem; font-weight: 600; padding: 3px 10px; border-radius: 999px;
+      font-size: 0.82rem; font-weight: 600; padding: 3px 10px; border-radius: 999px;
       background: #f1f5f9; color: #334155;
     }
     .sc-pill.ok { background: #dcfce7; color: #166534; }
@@ -80,56 +80,85 @@
     }
     .sc-toggle-admin:hover { background: #f1f5f9; color: #0f172a; }
 
-    /* 單車大電池格網格 */
-    .sc-grid {
+    /* 固定左右「二排」雙欄結構 */
+    .sc-two-cols {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-      gap: 12px;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
     }
-    @media (max-width: 480px) {
-      .sc-grid { grid-template-columns: repeat(3, 1fr); gap: 9px; }
-      .single-cart-board { padding: 14px; }
+    .sc-col {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: #f8fafc;
+      padding: 10px;
+      border-radius: 14px;
+      border: 1px solid #e2e8f0;
     }
+    .sc-col-title {
+      font-size: 0.82rem; font-weight: 700; color: #64748b;
+      text-align: center; padding-bottom: 4px; border-bottom: 1px dashed #cbd5e1;
+      margin-bottom: 2px;
+    }
+
+    /* 單格橫向卡片（適合二排並排顯示） */
     .sc-cell {
-      appearance: none; background: #f8fafc; border: 2px solid #e2e8f0;
-      border-radius: 14px; padding: 12px 10px 10px; cursor: pointer;
-      display: flex; flex-direction: column; align-items: center; gap: 6px;
-      transition: transform 0.12s ease, box-shadow 0.12s ease; position: relative;
-      text-align: center;
+      appearance: none; background: #fff; border: 2px solid #e2e8f0;
+      border-radius: 12px; padding: 9px 12px; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+      text-align: left; width: 100%;
     }
-    .sc-cell:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(15,23,42,0.08); }
+    .sc-cell:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15,23,42,0.08); }
     .sc-cell.flag { border-color: var(--o, var(--low)); background: #fffbeb; }
     .sc-cell.crit { border-color: var(--crit); background: #fef2f2; }
-    .sc-cell.stale { opacity: 0.62; border-style: dashed; background: #f1f5f9; }
+    .sc-cell.stale { opacity: 0.65; border-style: dashed; background: #f1f5f9; }
 
+    .sc-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .sc-slot-no {
-      font-size: 0.9rem; font-weight: 800; color: #475569;
-      background: #e2e8f0; padding: 1px 9px; border-radius: 999px;
+      font-size: 0.92rem; font-weight: 800; color: #334155;
+      background: #e2e8f0; padding: 2px 8px; border-radius: 8px;
+      min-width: 44px; text-align: center; flex-shrink: 0;
     }
     .sc-cell.crit .sc-slot-no { background: #fecaca; color: #991b1b; }
+    .sc-cell.flag .sc-slot-no { background: #fde68a; color: #92400e; }
 
-    /* 橫向大電池圖示 */
+    /* 電池圖示 */
     .sc-batt-icon {
-      width: 66px; height: 28px; border: 2.5px solid #475569; border-radius: 6px;
-      padding: 2px; position: relative; background: #fff; display: flex; align-items: center;
+      width: 44px; height: 20px; border: 2px solid #475569; border-radius: 5px;
+      padding: 1.5px; position: relative; background: #fff; display: flex; align-items: center;
+      flex-shrink: 0;
     }
     .sc-batt-icon::after {
-      content: ''; position: absolute; right: -6px; top: 50%; transform: translateY(-50%);
-      width: 3.5px; height: 11px; background: #475569; border-radius: 0 2px 2px 0;
+      content: ''; position: absolute; right: -5px; top: 50%; transform: translateY(-50%);
+      width: 3px; height: 8px; background: #475569; border-radius: 0 2px 2px 0;
     }
     .sc-batt-fill {
       height: 100%; width: calc(var(--p, 0) * 1%); background: var(--c, var(--ok));
-      border-radius: 3px; transition: width 0.3s ease;
+      border-radius: 2px; transition: width 0.3s ease;
     }
+
+    .sc-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
     .sc-pct {
-      font-size: 1.35rem; font-weight: 800; color: #0f172a; line-height: 1.1;
-      font-variant-numeric: tabular-nums;
+      font-size: 1.18rem; font-weight: 800; color: #0f172a;
+      font-variant-numeric: tabular-nums; min-width: 48px; text-align: right;
     }
     .sc-cell.crit .sc-pct { color: #dc2626; }
-    .sc-ago { font-size: 0.72rem; color: #64748b; white-space: nowrap; }
+    .sc-ago { font-size: 0.74rem; color: #64748b; white-space: nowrap; }
     .sc-badge-tag {
-      font-size: 0.7rem; font-weight: 700; color: #fff; background: var(--o, var(--low));
-      padding: 1px 6px; border-radius: 4px;
+      font-size: 0.72rem; font-weight: 700; color: #fff; background: var(--o, var(--low));
+      padding: 2px 6px; border-radius: 5px; white-space: nowrap;
+    }
+
+    @media (max-width: 560px) {
+      .single-cart-board { padding: 12px; }
+      .sc-two-cols { gap: 8px; }
+      .sc-col { padding: 6px; gap: 6px; }
+      .sc-cell { padding: 7px 8px; gap: 4px; }
+      .sc-slot-no { font-size: 0.82rem; padding: 2px 5px; min-width: 34px; }
+      .sc-batt-icon { width: 28px; height: 15px; }
+      .sc-pct { font-size: 1.02rem; min-width: 40px; }
+      .sc-ago { display: none; }
     }
     @media print { .cart-tabs-wrap, .sc-toggle-admin { display: none !important; } }
   `;
@@ -230,7 +259,6 @@
   function applyConfig() {
     const sc = data.school || {}, th = data.thresholds;
     document.querySelectorAll('[data-school]').forEach((el) => { if (sc[el.dataset.school]) el.textContent = sc[el.dataset.school]; });
-    const scopeTitle = selectedCart === 'ALL' ? '' : `（${selectedCart}）`;
     if (sc.shortName) document.title = `${selectedCart === 'ALL' ? 'iPad 電量監控站' : `${selectedCart} iPad 電量`}｜${sc.shortName}${sc.team || ''}`;
     const hm = (s) => (s ? s.replace(/^0(\d):/, '$1:') : s);
     const v = { low: th.low, critical: th.critical, lowMinus1: th.low - 1, nightFull: th.nightFull,
@@ -318,7 +346,7 @@
       </div>`).join('') : `<div class="empty">🎉 ${scopeHint}目前沒有需要檢查的平板，充電車都很正常！</div>`;
   }
 
-  // 單車大格子排列（仿瓦特老師介面）
+  // 單車「左右二排」雙欄對照排列（左排前半、右排後半，對應實體充電車左右隔層）
   function renderSingleCartView(label, rawList) {
     const list = [...rawList].sort((a, b) => (a.slot ?? 999) - (b.slot ?? 999) || a.name.localeCompare(b.name));
     const th = data.thresholds;
@@ -328,7 +356,7 @@
     const staleCount = list.filter((d) => d.flags.includes('stale')).length;
     const isAdminShown = document.body.classList.contains('show-admin-detail');
 
-    const cells = list.map((d) => {
+    const renderCell = (d) => {
       const isStale = d.flags.includes('stale');
       const isCrit = !isStale && (d.battery ?? 0) < th.critical;
       const isFlag = !isStale && d.flags.some((f) => PROBLEM.includes(f));
@@ -338,12 +366,22 @@
       const cls = isStale ? 'stale' : (isCrit ? 'crit' : (isFlag ? 'flag' : ''));
 
       return `<button class="sc-cell ${cls}" style="--c:${c};--p:${d.battery ?? 0};--o:${o}" data-id="${d.id}" type="button" title="${esc(d.name)}：${d.battery ?? '?'}%（${ago(d.reportedAt)}回報）">
-        <span class="sc-slot-no">${slotNo(d)} 號</span>
-        <div class="sc-batt-icon"><div class="sc-batt-fill"></div></div>
-        <div class="sc-pct">${d.battery ?? '?'}%</div>
-        ${firstFlag && !isStale ? `<span class="sc-badge-tag">${FLAG[firstFlag].t}</span>` : `<span class="sc-ago">${ago(d.reportedAt)}</span>`}
+        <div class="sc-left">
+          <span class="sc-slot-no">${slotNo(d)}</span>
+          <div class="sc-batt-icon"><div class="sc-batt-fill"></div></div>
+        </div>
+        <div class="sc-right">
+          ${firstFlag && !isStale ? `<span class="sc-badge-tag">${FLAG[firstFlag].t}</span>` : `<span class="sc-ago">${ago(d.reportedAt)}</span>`}
+          <span class="sc-pct">${d.battery ?? '?'}%</span>
+        </div>
       </button>`;
-    }).join('');
+    };
+
+    const half = Math.ceil(list.length / 2);
+    const leftList = list.slice(0, half);
+    const rightList = list.slice(half);
+    const leftRange = leftList.length ? `左排（${slotNo(leftList[0])}–${slotNo(leftList[leftList.length - 1])} 號）` : '左排';
+    const rightRange = rightList.length ? `右排（${slotNo(rightList[0])}–${slotNo(rightList[rightList.length - 1])} 號）` : '右排';
 
     $('#carts').innerHTML = `
       <div class="single-cart-board">
@@ -359,7 +397,16 @@
           </div>
           <button type="button" class="sc-toggle-admin" id="toggleAdminDetailBtn">${isAdminShown ? '隱藏巡車勾選清單' : '顯示巡車勾選清單'}</button>
         </div>
-        <div class="sc-grid">${cells}</div>
+        <div class="sc-two-cols">
+          <div class="sc-col">
+            <div class="sc-col-title">${leftRange}</div>
+            ${leftList.map(renderCell).join('')}
+          </div>
+          <div class="sc-col">
+            <div class="sc-col-title">${rightRange}</div>
+            ${rightList.map(renderCell).join('')}
+          </div>
+        </div>
       </div>`;
 
     const toggleBtn = $('#toggleAdminDetailBtn');
