@@ -25,7 +25,7 @@
     { "prefix": "C4", "label": "607車", "kind": "student" },
     { "prefix": "C5", "label": "505車", "kind": "student" },
     { "prefix": "C6", "label": "603車", "kind": "student" },
-    { "prefix": "C7", "label": "電腦教室", "kind": "student" },
+    { "prefix": "C7", "label": "電腦教室", "kind": "student" }
   ],
   "otherLabel": "其他"
 }
