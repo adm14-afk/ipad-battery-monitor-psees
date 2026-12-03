@@ -1,3 +1,4 @@
+
 (() => {
   'use strict';
   const $ = (s) => document.querySelector(s);
@@ -19,9 +20,69 @@
   let done = load(DONE_KEY, {});
   const pref = Object.assign({ showTeacher: false, hideDone: false }, load(PREF_KEY, {}));
 
+  // 分車檢視狀態（支援 ?cart=402車 或 ?cart=C1）
+  const initCartParam = new URLSearchParams(location.search).get('cart');
+  let selectedCart = initCartParam ? initCartParam.trim() : 'ALL';
+
+  // 注入分車頁籤樣式（不需修改 style.css）
+  const tabStyle = document.createElement('style');
+  tabStyle.textContent = `
+    .cart-tabs-wrap { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px; align-items: center; }
+    .cart-tab {
+      appearance: none; border: 1.5px solid #d5dde0; background: #fff; color: #334155;
+      border-radius: 999px; padding: 7px 14px; font-size: 0.95rem; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      transition: all 0.15s ease; box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    }
+    .cart-tab:hover { border-color: var(--brand, #1f6f5c); color: var(--brand, #1f6f5c); }
+    .cart-tab.active {
+      background: var(--brand, #1f6f5c); border-color: var(--brand, #1f6f5c); color: #fff;
+      box-shadow: 0 2px 6px rgba(31,111,92,0.25);
+    }
+    .cart-tab .badge {
+      background: #ef4444; color: #fff; font-size: 0.75rem; font-weight: 700;
+      padding: 1px 6px; border-radius: 999px; line-height: 1.3;
+    }
+    .cart-tab.active .badge { background: #fff; color: var(--brand, #1f6f5c); }
+    @media print { .cart-tabs-wrap { display: none !important; } }
+  `;
+  document.head.appendChild(tabStyle);
+
   function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 無痕模式 */ } }
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // 解析網址參數 ?cart=C1~C7 或直接帶車名
+  function resolveSelectedCart() {
+    if (!data || !selectedCart || selectedCart === 'ALL') return 'ALL';
+    const order = data.carts || [];
+    if (order.includes(selectedCart)) return selectedCart;
+    const m = /^C(\d+)$/i.exec(selectedCart);
+    if (m) {
+      const idx = Number(m[1]) - 1;
+      if (order[idx]) return order[idx];
+    }
+    return data.devices.some((d) => d.cartLabel === selectedCart) ? selectedCart : 'ALL';
+  }
+
+  function setCartFilter(cartLabel) {
+    selectedCart = cartLabel;
+    const url = new URL(location.href);
+    if (cartLabel === 'ALL') {
+      url.searchParams.delete('cart');
+    } else {
+      url.searchParams.set('cart', cartLabel);
+    }
+    history.replaceState(null, '', url);
+    render();
+  }
+
+  // 取得目前分車過濾後的裝置陣列
+  function activeDevices() {
+    if (!data) return [];
+    if (selectedCart === 'ALL') return data.devices;
+    return data.devices.filter((d) => d.cartLabel === selectedCart);
+  }
 
   function color(d) {
     if (d.flags.includes('stale')) return 'var(--stale)';
@@ -68,6 +129,12 @@
       const res = await fetch(`data.json?t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(res.status);
       data = await res.json();
+      selectedCart = resolveSelectedCart();
+      // 若老師掃單車 QR Code 進來，自動略過首次歡迎彈窗
+      if (selectedCart !== 'ALL') {
+        const welcome = $('#welcome');
+        if (welcome && welcome.open) welcome.close();
+      }
       // 清掉已經不存在的打勾紀錄（平板回報新電量後，舊的勾自動失效）
       const valid = new Set(data.devices.map(doneKey));
       done = Object.fromEntries(Object.entries(done).filter(([k]) => valid.has(k)));
@@ -83,11 +150,45 @@
   function applyConfig() {
     const sc = data.school || {}, th = data.thresholds;
     document.querySelectorAll('[data-school]').forEach((el) => { if (sc[el.dataset.school]) el.textContent = sc[el.dataset.school]; });
-    if (sc.shortName) document.title = `iPad 電量監控站｜${sc.shortName}${sc.team || ''}`;
+    const scopeTitle = selectedCart === 'ALL' ? '' : `（${selectedCart}）`;
+    if (sc.shortName) document.title = `iPad 電量監控站${scopeTitle}｜${sc.shortName}${sc.team || ''}`;
     const hm = (s) => (s ? s.replace(/^0(\d):/, '$1:') : s);
     const v = { low: th.low, critical: th.critical, lowMinus1: th.low - 1, nightFull: th.nightFull,
       staleDays: Math.round(th.staleHours / 24), nightStart: hm(th.nightStart), nightEnd: hm(th.nightEnd) };
     document.querySelectorAll('[data-t]').forEach((el) => { if (v[el.dataset.t] != null) el.textContent = v[el.dataset.t]; });
+  }
+
+  function renderCartTabs() {
+    let nav = $('#cartTabsNav');
+    if (!nav) {
+      nav = document.createElement('nav');
+      nav.id = 'cartTabsNav';
+      nav.className = 'cart-tabs-wrap';
+      nav.setAttribute('aria-label', '充電車切換');
+      const tilesEl = $('#tiles');
+      if (tilesEl && tilesEl.parentNode) {
+        tilesEl.parentNode.insertBefore(nav, tilesEl);
+      }
+    }
+    const order = data.carts || [];
+    const present = new Set(data.devices.map((d) => d.cartLabel));
+    const labels = [...order.filter((c) => present.has(c)), ...[...present].filter((c) => !order.includes(c))];
+
+    const countProblem = (list) => list.filter((d) => d.kind === 'student' && !d.flags.includes('stale') && d.flags.some((f) => PROBLEM.includes(f))).length;
+    const allBad = countProblem(data.devices);
+
+    const btns = [
+      `<button type="button" class="cart-tab ${selectedCart === 'ALL' ? 'active' : ''}" data-cart="ALL">全部車輛${allBad ? `<span class="badge">${allBad}</span>` : ''}</button>`,
+      ...labels.map((label) => {
+        const list = data.devices.filter((d) => d.cartLabel === label);
+        const bad = countProblem(list);
+        return `<button type="button" class="cart-tab ${selectedCart === label ? 'active' : ''}" data-cart="${esc(label)}">${esc(label)}${bad ? `<span class="badge">${bad}</span>` : ''}</button>`;
+      })
+    ];
+    nav.innerHTML = btns.join('');
+    nav.querySelectorAll('.cart-tab').forEach((btn) => {
+      btn.addEventListener('click', () => setCartFilter(btn.dataset.cart));
+    });
   }
 
   function renderStatus() {
@@ -97,23 +198,30 @@
   }
 
   function todoItems() {
-    return data.devices
+    return activeDevices()
       .filter((d) => (d.kind === 'student' || (pref.showTeacher && d.kind === 'teacher')))
       .filter((d) => !d.flags.includes('stale') && d.flags.some((f) => PROBLEM.includes(f)))
       .sort((a, b) => (isDone(a) - isDone(b)) || ((b.flags.includes('critical') || b.flags.includes('persist')) - (a.flags.includes('critical') || a.flags.includes('persist'))) || (a.battery - b.battery));
   }
 
   function renderTiles() {
-    const s = data.summary, th = data.thresholds;
-    const lowAll = data.devices.filter((d) => d.battery != null && d.battery < data.thresholds.low && !d.flags.includes('stale')).length;
+    const th = data.thresholds;
+    const devs = activeDevices();
+    const scopeName = selectedCart === 'ALL' ? '全校' : selectedCart;
+    const needCheck = devs.filter((d) => d.kind === 'student' && !d.flags.includes('stale') && d.flags.some((f) => PROBLEM.includes(f))).length;
+    const critCount = devs.filter((d) => d.kind === 'student' && d.flags.includes('critical') && !d.flags.includes('stale')).length;
+    const nightCount = devs.filter((d) => d.flags.includes('night')).length;
+    const lowAll = devs.filter((d) => d.battery != null && d.battery < th.low && !d.flags.includes('stale')).length;
+    const staleCount = devs.filter((d) => d.flags.includes('stale')).length;
+
     const tiles = [
-      { n: s.needCheck, l: '學生機要檢查', sub: '充電車上電量有狀況', c: 'var(--brand)', go: '#todo' },
-      { n: data.devices.filter((d) => d.kind === 'student' && d.flags.includes('critical') && !d.flags.includes('stale')).length, l: `學生機低於 ${th.critical}%`, sub: '最優先處理', c: 'var(--crit)', go: '#todo' },
-      { n: data.devices.filter((d) => d.flags.includes('night')).length, l: '半夜沒充飽', sub: `${nightRange()} 回報不到 ${th.nightFull}%`, c: 'var(--night)', go: '#todo' },
-      { n: lowAll, l: `全校低於 ${th.low}%`, sub: `含老師機・共 ${s.total} 台`, c: 'var(--low)', go: '#carts' },
-      { n: s.stale, l: `${staleDays()} 天以上沒回報`, sub: '電量資料已過期', c: 'var(--stale)', go: '#staleList' },
+      { n: needCheck, l: '學生機要檢查', sub: `${scopeName}電量有狀況`, c: 'var(--brand)', go: '#todo' },
+      { n: critCount, l: `學生機低於 ${th.critical}%`, sub: '最優先處理', c: 'var(--crit)', go: '#todo' },
+      { n: nightCount, l: '半夜沒充飽', sub: `${nightRange()} 回報不到 ${th.nightFull}%`, c: 'var(--night)', go: '#todo' },
+      { n: lowAll, l: `${scopeName}低於 ${th.low}%`, sub: `含老師機・共 ${devs.length} 台`, c: 'var(--low)', go: '#carts' },
+      { n: staleCount, l: `${staleDays()} 天以上沒回報`, sub: '電量資料已過期', c: 'var(--stale)', go: '#staleList' },
     ];
-    $('#tiles').innerHTML = tiles.map((t, i) => `<button class="tile" data-go="${t.go}" style="--c:${t.c}"><div class="num">${t.n}</div><div class="lbl">${t.l}</div><small>${t.sub}</small></button>`).join('');
+    $('#tiles').innerHTML = tiles.map((t) => `<button class="tile" data-go="${t.go}" style="--c:${t.c}"><div class="num">${t.n}</div><div class="lbl">${t.l}</div><small>${t.sub}</small></button>`).join('');
     $('#tiles').querySelectorAll('.tile').forEach((b) => b.addEventListener('click', () => document.querySelector(b.dataset.go).scrollIntoView({ behavior: 'smooth', block: 'start' })));
   }
 
@@ -123,6 +231,7 @@
   function renderTodo() {
     let items = todoItems();
     if (pref.hideDone) items = items.filter((d) => !isDone(d));
+    const scopeHint = selectedCart === 'ALL' ? '' : `${selectedCart} `;
     $('#todoList').innerHTML = items.length ? items.map((d) => `
       <div class="todo ${isDone(d) ? 'done' : ''}" style="--c:${todoColor(d)}">
         ${batt(d, todoColor(d))}
@@ -132,12 +241,12 @@
           <div class="tags">${tags(d)}</div>
         </button>
         <label class="done-box"><input type="checkbox" data-done="${d.id}" ${isDone(d) ? 'checked' : ''}>已檢查</label>
-      </div>`).join('') : '<div class="empty">🎉 目前沒有需要檢查的平板，充電車都很正常！</div>';
+      </div>`).join('') : `<div class="empty">🎉 ${scopeHint}目前沒有需要檢查的平板，充電車都很正常！</div>`;
   }
 
   function renderCarts() {
     const groups = new Map();
-    for (const d of data.devices) {
+    for (const d of activeDevices()) {
       const k = d.cartLabel; if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(d);
     }
@@ -156,10 +265,12 @@
   }
 
   function renderStale() {
-    const all = data.devices.filter((d) => d.flags.includes('stale'));
-    if (!all.length) { $('#staleList').innerHTML = `<div class="empty">全部平板 ${staleDays()} 天內都有回報 👍</div>`; return; }
+    const devs = activeDevices();
+    const all = devs.filter((d) => d.flags.includes('stale'));
+    const scopeHint = selectedCart === 'ALL' ? '全部' : `${selectedCart} `;
+    if (!all.length) { $('#staleList').innerHTML = `<div class="empty">${scopeHint}平板 ${staleDays()} 天內都有回報 👍</div>`; return; }
     // 跟充電車總覽一樣依車分組（照 config.json 的車子順序），車內依格號排
-    $('#staleList').innerHTML = cartGroups().map(([label, list]) => {
+    $('#staleList').innerHTML = cartGroups(devs).map(([label, list]) => {
       const st = list.filter((d) => d.flags.includes('stale'));
       if (!st.length) return '';
       const items = st.map((d) => `<button class="stale-item" data-id="${d.id}" type="button" title="${esc(d.name)}">${d.kind === 'other' ? esc(d.name) : `${slotNo(d)} 號`}<small>${d.battery ?? '?'}%・${ago(d.reportedAt)}</small></button>`).join('');
@@ -216,7 +327,7 @@
   }
 
   function render() {
-    applyConfig(); renderStatus(); renderTiles(); renderTodo(); renderCarts(); renderStale();
+    applyConfig(); renderCartTabs(); renderStatus(); renderTiles(); renderTodo(); renderCarts(); renderStale();
   }
 
   document.addEventListener('click', (e) => {
@@ -237,7 +348,8 @@
   $('#reload').addEventListener('click', () => { fetchData().then(() => data && toast('已重新讀取最新資料')); });
   $('#copyList').addEventListener('click', async () => {
     const items = todoItems().filter((d) => !isDone(d));
-    const text = items.length ? [`iPad 電量待檢查（${when(data.generatedAt)}）`, ...items.map((d) => `・${where(d)}：${d.battery}%（${d.flags.filter((f) => FLAG[f]).map((f) => FLAG[f].t).join('、')}）`)].join('\n') : '目前沒有需要檢查的平板';
+    const scopeText = selectedCart === 'ALL' ? '' : `【${selectedCart}】`;
+    const text = items.length ? [`${scopeText}iPad 電量待檢查（${when(data.generatedAt)}）`, ...items.map((d) => `・${where(d)}：${d.battery}%（${d.flags.filter((f) => FLAG[f]).map((f) => FLAG[f].t).join('、')}）`)].join('\n') : `${scopeText}目前沒有需要檢查的平板`;
     try { await navigator.clipboard.writeText(text); toast(`已複製 ${items.length} 台的清單，可以貼到 LINE`); } catch { toast('複製失敗，請手動選取'); }
   });
 
@@ -248,9 +360,9 @@
   const marks = (d) => (d.flags.includes('stale') ? ['stale'] : d.flags.filter((f) => MARK[f])).map((f) => MARK[f]).join('');
   const cartIndex = (label) => { const i = (data.carts || []).indexOf(label); return i < 0 ? 999 : i; };
 
-  function cartGroups() {
+  function cartGroups(sourceDevices = activeDevices()) {
     const groups = new Map();
-    for (const d of data.devices) {
+    for (const d of sourceDevices) {
       if (!groups.has(d.cartLabel)) groups.set(d.cartLabel, []);
       groups.get(d.cartLabel).push(d);
     }
@@ -262,21 +374,23 @@
   function buildPrintSheet() {
     if (!data) return;
     const th = data.thresholds;
+    const devs = activeDevices();
     const school = (data.school && data.school.shortName) || '';
+    const scopeLabel = selectedCart === 'ALL' ? '' : `（${selectedCart}）`;
     const now = new Date().toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const todo = data.devices.filter((d) => d.kind === 'student' && isProblem(d))
+    const todo = devs.filter((d) => d.kind === 'student' && isProblem(d))
       .sort((a, b) => cartIndex(a.cartLabel) - cartIndex(b.cartLabel) || (a.slot ?? 999) - (b.slot ?? 999));
     const legend = `<div class="ps-legend">
       <span><i class="ps-ok"></i>${th.low}% 以上</span><span><i class="ps-low"></i>${th.critical}–${th.low - 1}%</span>
       <span><i class="ps-crit"></i>低於 ${th.critical}%</span><span><i class="ps-stale"></i>${staleDays()} 天以上沒回報</span>
-      <span class="ps-key">粗框＋□＝要檢查　危＝低於 ${th.critical}%　低＝低於 ${th.low}%　夜＝半夜沒充飽　續＝連續低電量　久＝很久沒回報</span></div>`;
+      <span class="ps-key">粗框＋□＝要檢查 危＝低於 ${th.critical}% 低＝低於 ${th.low}% 夜＝半夜沒充飽 續＝連續低電量 久＝很久沒回報</span></div>`;
     const rows = todo.map((d) => `<tr>
       <td class="ps-where">${esc(d.cartLabel)}<b>${slotNo(d)} 號</b></td>
       <td class="ps-num">${d.battery ?? '?'}%</td>
       <td>${d.flags.filter((f) => FLAG[f] && f !== 'stale').map((f) => FLAG[f].t).join('、')}</td>
       <td class="ps-small">${esc(d.name)}<br>${when(d.reportedAt)} 回報</td>
-      <td class="ps-checks">□ 換線後會充　□ 換一格會充<br>□ 平板充電孔　□ 其他：＿＿＿＿</td></tr>`).join('');
-    const carts = cartGroups().map(([label, list]) => {
+      <td class="ps-checks">□ 換線後會充 □ 換一格會充<br>□ 平板充電孔 □ 其他：＿＿＿＿</td></tr>`).join('');
+    const carts = cartGroups(devs).map(([label, list]) => {
       const bad = list.filter(isProblem).length;
       const stale = list.filter((d) => d.flags.includes('stale')).length;
       const cells = list.map((d) => {
@@ -290,9 +404,9 @@
       }).join('');
       return `<section class="ps-cart"><h3>${esc(label)}<small>${list.length} 台${bad ? `・要檢查 ${bad} 台` : '・正常'}${stale ? `・沒回報 ${stale} 台` : ''}</small></h3><div class="ps-grid">${cells}</div></section>`;
     }).join('');
-    const staleCount = data.devices.filter((d) => d.kind === 'student' && d.flags.includes('stale')).length;
+    const staleCount = devs.filter((d) => d.kind === 'student' && d.flags.includes('stale')).length;
     $('#printSheet').innerHTML = `
-      <header class="ps-head"><h1>🔌 iPad 充電車巡車單</h1>
+      <header class="ps-head"><h1>🔌 iPad 充電車巡車單${esc(scopeLabel)}</h1>
         <p>${esc(school)}・資料時間 ${when(data.generatedAt)}・列印時間 ${now}・學生機要檢查 ${todo.length} 台</p></header>
       ${legend}
       <h2>一、今天要去檢查的平板（${todo.length} 台）</h2>
