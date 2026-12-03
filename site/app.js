@@ -5,7 +5,7 @@
   const PREF_KEY = 'ipadBatt.pref.v1';
   const REFRESH_MS = 5 * 60 * 1000;
   const STALE_DATA_MIN = 70;
-  const APP_VERSION = '1.4.10';
+  const APP_VERSION = '1.4.12';
   const FLAG = {
     critical: { t: '電量危險', c: 'var(--crit)' },
     low: { t: '電量偏低', c: 'var(--low)' },
