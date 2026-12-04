@@ -98,6 +98,7 @@
       display: flex; justify-content: space-between; align-items: center;
     }
 
+    /* 電腦與平板：16 格全寬均分一字排開 */
     .sc-row-grid {
       display: grid;
       grid-template-columns: repeat(16, minmax(0, 1fr));
@@ -153,13 +154,25 @@
       padding: 1px 4px; border-radius: 4px; white-space: nowrap; line-height: 1.15;
     }
 
+    /* 手機版（<= 768px）：取消橫向捲軸，自動改為每列 4 格（4x4=16格）一次看完免拉橫條 */
     @media (max-width: 768px) {
-      .sc-scroll-wrap { overflow-x: auto; padding-bottom: 4px; }
-      .sc-row-grid { min-width: 820px; }
+      .single-cart-board { padding: 12px; }
+      .sc-title-group h2 { font-size: 1.2rem; }
+      .sc-row-box { padding: 9px; }
+      .sc-row-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 7px;
+        min-width: 0;
+      }
+      .sc-cell { padding: 8px 4px 7px; gap: 4px; }
+      .sc-slot-no { font-size: 0.85rem; padding: 1px 8px; }
+      .sc-batt-icon { width: 42px; height: 18px; }
+      .sc-pct { font-size: 1.05rem; }
+      .sc-ago { font-size: 0.72rem; }
+      .sc-badge-tag { font-size: 0.7rem; padding: 1px 5px; }
     }
     @media print {
       .cart-tabs-wrap, .sc-toggle-admin { display: none !important; }
-      .sc-scroll-wrap { overflow: visible !important; }
       .sc-row-grid { min-width: 0 !important; }
     }
   `;
@@ -238,7 +251,6 @@
     return new Date(iso).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
   }
 
-  // 解析真實格號：支援「C7-12-123（車號-格號-序號）」自動抓中間的 12 號
   function realSlot(d) {
     const str = `${d.user || ''} ${d.name || ''}`;
     const tri = /(?:^|[-_\s])C\d+[-_](\d{1,2})[-_]\d+/i.exec(str);
