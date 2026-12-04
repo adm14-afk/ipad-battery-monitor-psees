@@ -41,7 +41,6 @@
     }
     .cart-tab.active .badge { background: #fff; color: var(--brand, #1f6f5c); }
 
-    /* 單車模式：強制解除所有外層容器的寬度與雙欄 Grid 限制 */
     body.single-cart-mode .sc-full-width {
       display: block !important;
       width: 100% !important;
@@ -99,7 +98,6 @@
       display: flex; justify-content: space-between; align-items: center;
     }
 
-    /* 16 格全寬均分一字排開 */
     .sc-row-grid {
       display: grid;
       grid-template-columns: repeat(16, minmax(0, 1fr));
@@ -171,7 +169,6 @@
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } }
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  // 動態把 #carts 一路往上的所有外層容器加上全寬標記，徹底解除原版 CSS 窄欄限制
   function setupLayoutClasses() {
     let el = $('#carts')?.parentElement;
     while (el && el !== document.body && el !== document.documentElement) {
@@ -240,12 +237,20 @@
     if (!iso) return '—';
     return new Date(iso).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
   }
+
+  // 解析真實格號：支援「C7-12-123（車號-格號-序號）」自動抓中間的 12 號
+  function realSlot(d) {
+    const str = `${d.user || ''} ${d.name || ''}`;
+    const tri = /(?:^|[-_\s])C\d+[-_](\d{1,2})[-_]\d+/i.exec(str);
+    if (tri) return Number(tri[1]);
+    return d.slot;
+  }
   const slotNo = (d) => {
-    if (d.slot == null) return '—';
-    const m = /(?:^|[-_])(\d+)[-_](\d+)$/.exec(d.name || '');
-    return m && Number(m[2]) === d.slot ? `${Number(m[1])}-${String(d.slot).padStart(2, '0')}` : String(d.slot).padStart(2, '0');
+    const s = realSlot(d);
+    if (s == null) return '—';
+    return String(s).padStart(2, '0');
   };
-  const where = (d) => d.kind === 'other' ? d.name : `${d.cartLabel}${d.slot != null ? ` ${slotNo(d)} 號` : ''}`;
+  const where = (d) => d.kind === 'other' ? d.name : `${d.cartLabel}${realSlot(d) != null ? ` ${slotNo(d)} 號` : ''}`;
   const doneKey = (d) => `${d.id}@${d.reportedAt}`;
   const isDone = (d) => !!done[doneKey(d)];
   const todoColor = (d) => (color(d) === 'var(--ok)' && d.flags.includes('night') ? 'var(--night)' : color(d));
@@ -374,7 +379,7 @@
   function renderSingleCartView(label, rawList) {
     const cartsEl = $('#carts');
     if (!cartsEl) return;
-    const list = [...rawList].sort((a, b) => (a.slot ?? 999) - (b.slot ?? 999) || a.name.localeCompare(b.name));
+    const list = [...rawList].sort((a, b) => (realSlot(a) ?? 999) - (realSlot(b) ?? 999) || a.name.localeCompare(b.name));
     const th = data.thresholds;
     const okCount = list.filter((d) => !d.flags.includes('stale') && (d.battery ?? 0) >= th.low).length;
     const lowCount = list.filter((d) => !d.flags.includes('stale') && (d.battery ?? 0) >= th.critical && (d.battery ?? 0) < th.low).length;
@@ -399,9 +404,9 @@
       </button>`;
     };
 
-    const hasSlot = list.some((d) => d.slot != null);
-    const topList = hasSlot ? list.filter((d) => d.slot != null && d.slot <= 16) : list.slice(0, 16);
-    const bottomList = hasSlot ? list.filter((d) => d.slot == null || d.slot >= 17) : list.slice(16);
+    const hasSlot = list.some((d) => realSlot(d) != null);
+    const topList = hasSlot ? list.filter((d) => realSlot(d) != null && realSlot(d) <= 16) : list.slice(0, 16);
+    const bottomList = hasSlot ? list.filter((d) => realSlot(d) == null || realSlot(d) >= 17) : list.slice(16);
 
     cartsEl.innerHTML = `
       <div class="single-cart-board">
@@ -458,7 +463,7 @@
     const order = data.carts || [];
     const keys = [...groups.keys()].sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99);
     cartsEl.innerHTML = keys.map((k) => {
-      const list = groups.get(k).sort((a, b) => (a.slot ?? 999) - (b.slot ?? 999) || a.name.localeCompare(b.name));
+      const list = groups.get(k).sort((a, b) => (realSlot(a) ?? 999) - (realSlot(b) ?? 999) || a.name.localeCompare(b.name));
       const bad = list.filter((d) => !d.flags.includes('stale') && d.flags.some((f) => PROBLEM.includes(f))).length;
       const stale = list.filter((d) => d.flags.includes('stale')).length;
       return `<div class="cart"><div class="cart-head"><h3>${esc(k)}</h3>
@@ -580,7 +585,7 @@
     }
     return [...groups.keys()]
       .sort((a, b) => cartIndex(a) - cartIndex(b))
-      .map((k) => [k, groups.get(k).sort((a, b) => (a.slot ?? 999) - (b.slot ?? 999) || a.name.localeCompare(b.name))]);
+      .map((k) => [k, groups.get(k).sort((a, b) => (realSlot(a) ?? 999) - (realSlot(b) ?? 999) || a.name.localeCompare(b.name))]);
   }
 
   function buildPrintSheet() {
@@ -591,7 +596,7 @@
     const scopeLabel = selectedCart === 'ALL' ? '' : `（${selectedCart}）`;
     const now = new Date().toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     const todo = devs.filter((d) => d.kind === 'student' && isProblem(d))
-      .sort((a, b) => cartIndex(a.cartLabel) - cartIndex(b.cartLabel) || (a.slot ?? 999) - (b.slot ?? 999));
+      .sort((a, b) => cartIndex(a.cartLabel) - cartIndex(b.cartLabel) || (realSlot(a) ?? 999) - (realSlot(b) ?? 999));
     const legend = `<div class="ps-legend">
       <span><i class="ps-ok"></i>${th.low}% 以上</span><span><i class="ps-low"></i>${th.critical}–${th.low - 1}%</span>
       <span><i class="ps-crit"></i>低於 ${th.critical}%</span><span><i class="ps-stale"></i>${staleDays()} 天以上沒回報</span>
