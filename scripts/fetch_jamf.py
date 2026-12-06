@@ -1,4 +1,4 @@
-"""從 Jamf Pro 抓全校 iPad 電量，算出需要追蹤的平板，輸出成監控後台用的 data.json。
+"""從 Jamf Pro 抓全校 iPad 電量與連網狀態，算出需要追蹤的平板，輸出成監控後台用的 data.json。
 
 只用 Python 標準函式庫（GitHub Actions 不必安裝套件）。
 帳密只從環境變數讀取：
@@ -11,7 +11,7 @@
 
 學校名稱、分車規則、判斷門檻都在專案根目錄的 config.json，其他學校只要改那個檔。
 
-輸出的 data.json 只放「裝置名稱、電量、回報時間、機型」，不放序號、IP、UDID 等資訊。
+輸出的 data.json 只放「裝置名稱、電量、回報時間、機型、狀態標記」，不放序號、IP、UDID 等資訊。
 """
 from __future__ import annotations
 
@@ -33,13 +33,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def load_config(path=None):
     """讀 config.json（學校名稱、分車、門檻），並設定下面會用到的全域值。"""
-    global CFG, TPE, LOW, CRITICAL, NIGHT_FULL, STALE_HOURS, HISTORY_DAYS, NIGHT_START, NIGHT_END, CARTS, OTHER
+    global CFG, TPE, LOW, CRITICAL, NIGHT_FULL, STALE_HOURS, OFFLINE_HOURS, HISTORY_DAYS, NIGHT_START, NIGHT_END, CARTS, OTHER, MOE_PROFILE_KEYWORDS
     CFG = json.load(open(path or os.path.join(ROOT, "config.json"), encoding="utf-8"))
     th = CFG.get("thresholds", {})
-    LOW = th.get("low", 50)                  # 低於這個百分比 → 需要追蹤
-    CRITICAL = th.get("critical", 20)        # 低於這個百分比 → 危險
-    NIGHT_FULL = th.get("nightFull", 80)     # 半夜還在充電車裡，電量應該要超過這個值
-    STALE_HOURS = th.get("staleHours", 72)   # 超過這麼久沒回報 → 失聯
+    LOW = th.get("low", 50)                      # 低於這個百分比 → 需要追蹤
+    CRITICAL = th.get("critical", 20)            # 低於這個百分比 → 危險
+    NIGHT_FULL = th.get("nightFull", 80)         # 半夜還在充電車裡，電量應該要超過這個值
+    STALE_HOURS = th.get("staleHours", 72)       # 超過這麼久沒清冊回報 → 失聯
+    OFFLINE_HOURS = th.get("offlineHours", 24)   # 超過這麼久完全沒連上網路 → 未上網（預設 24 小時）
     HISTORY_DAYS = CFG.get("historyDays", 14)
     TPE = dt.timezone(dt.timedelta(hours=CFG.get("utcOffsetHours", 8)))  # 學校所在時區
     hm = lambda s: tuple(int(x) for x in s.split(":"))
@@ -48,6 +49,8 @@ def load_config(path=None):
     # 依 Jamf 使用者名稱（或裝置名稱）裡的代號分車
     CARTS = [(c["prefix"].upper(), c["label"], c.get("kind", "student")) for c in CFG.get("carts", [])]
     OTHER = CFG.get("otherLabel", "其他")
+    # 教育部 MDM 描述檔名稱關鍵字（可在 config.json 的 moeProfileKeywords 自訂覆蓋）
+    MOE_PROFILE_KEYWORDS = [k.lower() for k in CFG.get("moeProfileKeywords", ["教育部", "mdm", "edu.tw", "learnmode", "載具管理"])]
     return CFG
 
 
@@ -115,8 +118,13 @@ class Jamf:
     def mobile_devices(self):
         out, page = [], 0
         while True:
-            d = self.get(f"/api/v2/mobile-devices/detail?section=GENERAL&section=HARDWARE"
-                         f"&section=USER_AND_LOCATION&page={page}&page-size=200&sort=displayName%3Aasc")
+            # 多抓 CONFIG_PROFILES 檢查教育部 MDM 描述檔是否存在（若權限不足自動退回原本三項 section）
+            try:
+                d = self.get(f"/api/v2/mobile-devices/detail?section=GENERAL&section=HARDWARE"
+                             f"&section=USER_AND_LOCATION&section=CONFIG_PROFILES&page={page}&page-size=200&sort=displayName%3Aasc")
+            except urllib.error.HTTPError:
+                d = self.get(f"/api/v2/mobile-devices/detail?section=GENERAL&section=HARDWARE"
+                             f"&section=USER_AND_LOCATION&page={page}&page-size=200&sort=displayName%3Aasc")
             out += d["results"]
             if len(out) >= d["totalCount"] or not d["results"]:
                 return out
@@ -135,23 +143,38 @@ def iso(t):
 
 
 def classify(username: str, name: str):
+    """同時支援三段式（C1-12-123 -> 抓中間 12）與兩段式（C7-12 -> 抓 12）。"""
     key = (username or name or "").upper()
     for prefix, label, kind in CARTS:
         if re.search(rf"(^|[-_]){prefix}[-_]", key) or key.startswith(prefix + "-"):
-            m = re.search(r"-(\d+)\s*$", key)
-            return prefix, label, kind, (int(m.group(1)) if m else None)
+            m_tri = re.search(rf"(?:^|[-_]){prefix}[-_](\d{{1,2}})[-_]\d+", key)
+            if m_tri:
+                return prefix, label, kind, int(m_tri.group(1))
+            m_last = re.search(r"[-_](\d+)\s*$", key)
+            return prefix, label, kind, (int(m_last.group(1)) if m_last else None)
     return "OTHER", OTHER, "other", None
+
+
+def check_moe_profile(x: dict):
+    """檢查這台平板是否有安裝教育部 MDM 描述檔（回傳 True/False，若 API 未回傳 profiles 則回傳 None）。"""
+    profiles = x.get("configurationProfiles")
+    if profiles is None:
+        return None
+    for p in profiles:
+        pname = (p.get("displayName") or p.get("identifier") or "").lower()
+        if any(kw in pname for kw in MOE_PROFILE_KEYWORDS):
+            return True
+    return False
 
 
 def is_night(t: dt.datetime):
     hm = t.astimezone(TPE).timetuple()[3:5]
     if NIGHT_START <= NIGHT_END:
         return NIGHT_START <= hm < NIGHT_END
-    return hm >= NIGHT_START or hm < NIGHT_END  # 例如 22:00～06:00 跨過午夜
+    return hm >= NIGHT_START or hm < NIGHT_END
 
 
 def night_date(t: dt.datetime):
-    """這筆回報屬於哪一晚：跨午夜的時段（例如 22:00～06:00）算到隔天。"""
     local = t.astimezone(TPE)
     if NIGHT_START > NIGHT_END and local.timetuple()[3:5] >= NIGHT_START:
         local += dt.timedelta(days=1)
@@ -159,7 +182,6 @@ def night_date(t: dt.datetime):
 
 
 def charged_since(hist, since_iso, rise=2):
-    """從某次回報之後，電量有沒有比途中最低點高出 rise% 以上（代表有接上充電）。"""
     t0 = parse_time(since_iso)
     low = None
     for t, b in hist:
@@ -184,17 +206,19 @@ def build(devs, prev, now):
         bat = h.get("batteryLevel")
         rep = parse_time(g.get("lastInventoryUpdateDate"))
         contact = parse_time(g.get("lastContactDate"))
+        has_moe_profile = check_moe_profile(x)
 
         hist = [list(p) for p in prev_by_id.get(did, {}).get("history", [])]
         if rep and bat is not None and all(p[0] != iso(rep) for p in hist):
             hist.append([iso(rep), bat])
-        # 依時間排好：Jamf 偶爾會把「回報時間」倒回比較舊的一筆，不排序的話最新一筆會算錯
-        uniq = {p[0]: p for p in hist if parse_time(p[0]) and parse_time(p[0]) >= cutoff}  # 同一時間只留一筆
+        uniq = {p[0]: p for p in hist if parse_time(p[0]) and parse_time(p[0]) >= cutoff}
         hist = sorted(uniq.values(), key=lambda p: parse_time(p[0]))[-HISTORY_MAX:]
 
         flags = []
-        night_of = None  # 「半夜沒充飽」是哪一晚（台灣日期），每晚各提醒一次
+        night_of = None
         age_h = (now - rep).total_seconds() / 3600 if rep else None
+        contact_age_h = (now - contact).total_seconds() / 3600 if contact else None
+
         if bat is not None:
             if bat < CRITICAL:
                 flags.append("critical")
@@ -202,17 +226,20 @@ def build(devs, prev, now):
                 flags.append("low")
         if age_h is None or age_h > STALE_HOURS:
             flags.append("stale")
+        # 超過 OFFLINE_HOURS（預設 24 小時）完全沒連上網路 → 標記為未上網（offline）
+        if contact_age_h is None or contact_age_h > OFFLINE_HOURS:
+            flags.append("offline")
+        # 有連網但缺少教育部 MDM 描述檔 → 教育部系統會顯示未上線（moeMissing）
+        if has_moe_profile is False and "offline" not in flags:
+            flags.append("moeMissing")
+
         if kind == "student":
-            # 半夜（預設 00:00–07:30）回報時電量還不到 80% → 很可能整晚沒充到電
             recent_night = [p for p in hist if is_night(parse_time(p[0]))
                             and (now - parse_time(p[0])).total_seconds() < 20 * 3600]
-            # 但之後若已回升到 80% 以上，或半夜之後電量開始往上升（線重新插好、有在充），就不必再追
             if recent_night and recent_night[-1][1] < NIGHT_FULL and hist[-1][1] < NIGHT_FULL \
                     and not charged_since(hist, recent_night[-1][0]):
                 flags.append("night")
                 night_of = night_date(parse_time(recent_night[-1][0]))
-            # 跟「至少 2 小時前」的那次回報比：兩次都低於 50%，而且沒有回升
-            # （回報間隔不固定，所以找「至少 2 小時前」的那一筆來比，不只比相鄰兩次）
             if len(hist) >= 2:
                 t2, b2 = parse_time(hist[-1][0]), hist[-1][1]
                 older = [p for p in hist[:-1] if (t2 - parse_time(p[0])).total_seconds() >= 2 * 3600]
@@ -228,6 +255,7 @@ def build(devs, prev, now):
             "id": did, "name": name, "user": user, "cart": cart, "cartLabel": cart_label,
             "kind": kind, "slot": slot, "model": h.get("model") or "", "battery": bat,
             "reportedAt": iso(rep), "contactAt": iso(contact), "trend": trend,
+            "moeProfile": has_moe_profile,
             "flags": flags, "nightOf": night_of, "history": hist,
         })
     return out
@@ -235,7 +263,7 @@ def build(devs, prev, now):
 
 def summarize(devices):
     s = {"total": len(devices)}
-    for f in ("critical", "low", "night", "persist", "stale"):
+    for f in ("critical", "low", "night", "persist", "stale", "offline", "moeMissing"):
         s[f] = sum(1 for d in devices if f in d["flags"])
     s["needCheck"] = sum(1 for d in devices if d["kind"] == "student" and "stale" not in d["flags"] and
                          any(f in d["flags"] for f in ("critical", "low", "night", "persist")))
@@ -246,7 +274,6 @@ ALERT_FLAGS = ("critical", "night", "persist")
 
 
 def alert_tags(d):
-    """這台現在要通知的標記；「半夜沒充飽」帶上是哪一晚，例如 night@2026-11-27。"""
     tags = {f for f in d["flags"] if f in ALERT_FLAGS and f != "night"}
     if "night" in d["flags"]:
         tags.add("night@" + (d.get("nightOf") or ""))
@@ -254,12 +281,6 @@ def alert_tags(d):
 
 
 def notify(devices, prev, now):
-    """同一台平板出現「新的」問題標記才推播。
-
-    alerted 記的是每台「已經通知過的標記」，例如 {"123": "critical,night@2026-11-27"}。
-    平板每小時回報一次也不會重複通知；某個標記解除後又出現，才會再通知。
-    「半夜沒充飽」每晚各算一次：前一晚通知過、隔天半夜還是沒充飽，會再提醒一次。
-    """
     hook = os.environ.get("GCHAT_WEBHOOK")
     by_id = {d["id"]: d for d in devices}
     known = {}
@@ -269,14 +290,12 @@ def notify(devices, prev, now):
             continue
         cur = alert_tags(d)
         if re.match(r"\d{4}-", str(v)):
-            # 舊格式（記回報時間）：當作現在的標記都通知過了，避免改版後一次重推；
-            # 「連續低電量」是這版才修好的判斷，第一次出現仍要通知
             known[k] = cur - {"persist"}
         else:
             old = set(filter(None, str(v).split(",")))
-            if "night" in old:  # 沒有日期的舊寫法：當作這一晚已經通知過
+            if "night" in old:
                 old = (old - {"night"}) | {t for t in cur if t.startswith("night@")}
-            known[k] = old & cur  # 已解除的標記拿掉，之後再出現會再通知
+            known[k] = old & cur
     fresh = []
     for d in devices:
         if (d["kind"] == "student" and d["reportedAt"] and "stale" not in d["flags"]
@@ -295,12 +314,11 @@ def notify(devices, prev, now):
             req = urllib.request.Request(hook, method="POST", data=json.dumps({"text": chr(10).join(lines)}).encode(),
                                          headers={"Content-Type": "application/json; charset=UTF-8"})
             urllib.request.urlopen(req, timeout=20).read()
-            for d in fresh:  # 推播成功才記「已通知」，失敗下次會再推
+            for d in fresh:
                 known[d["id"]] = known.get(d["id"], set()) | alert_tags(d)
             log(f"已推播 {len(fresh)} 台")
-        except Exception as e:  # 推播失敗不影響後台更新
+        except Exception as e:
             log("推播失敗：", type(e).__name__)
-    # 只保留還有問題標記的平板，避免紀錄無限長大
     return {k: ",".join(sorted(v)) for k, v in known.items() if v}
 
 
@@ -322,8 +340,6 @@ def main():
         last_cmd = parse_time(prev.get("inventoryCommandAt"))
         interval = float(os.environ.get("JAMF_UPDATE_INTERVAL_MIN") or 30)
         if os.environ.get("JAMF_SEND_UPDATE_INVENTORY") == "1":
-            # 「請平板回報」照設定的間隔送（預設 30 分鐘；排程每 30 分鐘跑一次，所以每次都會送）；
-            # 留 5 分鐘緩衝，避免排程時間些微提早造成整整跳過一輪
             if last_cmd is None or (now - last_cmd).total_seconds() >= (interval - 5) * 60:
                 ids = ",".join(str(d["mobileDeviceId"]) for d in devs if (d.get("general") or {}).get("managed"))
                 try:
@@ -344,6 +360,7 @@ def main():
         "generatedAt": iso(now),
         "school": CFG.get("school", {}),
         "thresholds": {"low": LOW, "critical": CRITICAL, "nightFull": NIGHT_FULL, "staleHours": STALE_HOURS,
+                       "offlineHours": OFFLINE_HOURS,
                        "nightStart": "%02d:%02d" % NIGHT_START, "nightEnd": "%02d:%02d" % NIGHT_END},
         "carts": [label for _, label, _ in CARTS] + [OTHER],
         "summary": summarize(devices),
