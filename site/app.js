@@ -5,15 +5,17 @@
   const PREF_KEY = 'ipadBatt.pref.v1';
   const REFRESH_MS = 5 * 60 * 1000;
   const STALE_DATA_MIN = 70;
-  const APP_VERSION = '1.4.16';
+  const APP_VERSION = '1.4.18';
   const FLAG = {
     critical: { t: '電量危險', s: '危', c: 'var(--crit)' },
     low: { t: '電量偏低', s: '偏低', c: 'var(--low)' },
     night: { t: '半夜沒充飽', s: '未充飽', c: 'var(--night)' },
     persist: { t: '連續低電量', s: '未充電', c: 'var(--crit)' },
+    moeMissing: { t: '缺教育部描述檔', s: '缺教網', c: '#7c3aed' },
+    offline: { t: '超過24時未上網', s: '未上網', c: '#0284c7' },
     stale: { t: '很久沒回報', s: '未回報', c: 'var(--stale)' },
   };
-  const PROBLEM = ['critical', 'low', 'night', 'persist'];
+  const PROBLEM = ['critical', 'low', 'night', 'persist', 'moeMissing'];
   let data = null;
   let done = load(DONE_KEY, {});
   const pref = Object.assign({ showTeacher: false, hideDone: false }, load(PREF_KEY, {}));
@@ -81,6 +83,8 @@
     .sc-pill.ok { background: #dcfce7; color: #166534; }
     .sc-pill.warn { background: #fef3c7; color: #92400e; }
     .sc-pill.crit { background: #fee2e2; color: #991b1b; }
+    .sc-pill.offline { background: #e0f2fe; color: #075985; }
+    .sc-pill.moe { background: #f3e8ff; color: #6b21a8; }
     .sc-pill.stale { background: #e2e8f0; color: #475569; }
     .sc-toggle-admin {
       appearance: none; border: 1px solid #cbd5e1; background: #f8fafc; color: #475569;
@@ -116,6 +120,8 @@
     .sc-cell:hover { transform: translateY(-2px); box-shadow: 0 5px 12px rgba(15,23,42,0.1); z-index: 2; }
     .sc-cell.flag { border-color: var(--o, var(--low)); background: #fffbeb; }
     .sc-cell.crit { border-color: var(--crit); background: #fef2f2; }
+    .sc-cell.moe { border-color: #7c3aed; background: #faf5ff; }
+    .sc-cell.offline { border-color: #0284c7; background: #f0f9ff; }
     .sc-cell.stale { opacity: 0.62; border-style: dashed; background: #f1f5f9; }
 
     .sc-slot-no {
@@ -126,6 +132,8 @@
     }
     .sc-cell.crit .sc-slot-no { background: #fecaca; color: #991b1b; }
     .sc-cell.flag .sc-slot-no { background: #fde68a; color: #92400e; }
+    .sc-cell.moe .sc-slot-no { background: #e9d5ff; color: #6b21a8; }
+    .sc-cell.offline .sc-slot-no { background: #bae6fd; color: #075985; }
 
     .sc-batt-icon {
       width: 68%; max-width: 42px; min-width: 24px; height: 16px;
@@ -265,7 +273,14 @@
   const where = (d) => d.kind === 'other' ? d.name : `${d.cartLabel}${realSlot(d) != null ? ` ${slotNo(d)} 號` : ''}`;
   const doneKey = (d) => `${d.id}@${d.reportedAt}`;
   const isDone = (d) => !!done[doneKey(d)];
-  const todoColor = (d) => (color(d) === 'var(--ok)' && d.flags.includes('night') ? 'var(--night)' : color(d));
+  const todoColor = (d) => {
+    if (color(d) === 'var(--ok)') {
+      if (d.flags.includes('night')) return 'var(--night)';
+      if (d.flags.includes('moeMissing')) return '#7c3aed';
+      if (d.flags.includes('offline')) return '#0284c7';
+    }
+    return color(d);
+  };
   const batt = (d, c = color(d)) => `<span class="batt" style="--c:${c};--p:${d.battery ?? 0}"><span>${d.battery ?? '?'}%</span></span>`;
   const tags = (d) => d.flags.filter((f) => FLAG[f]).map((f) => `<span class="tag" style="--t:${FLAG[f].c}">${FLAG[f].t}</span>`).join('');
 
@@ -355,11 +370,14 @@
     const tilesEl = $('#tiles');
     if (!tilesEl) return;
     const s = data.summary, th = data.thresholds;
+    const offlineHrs = th.offlineHours || 24;
     const lowAll = data.devices.filter((d) => d.battery != null && d.battery < th.low && !d.flags.includes('stale')).length;
+    const netIssue = data.devices.filter((d) => d.flags.includes('offline') || d.flags.includes('moeMissing')).length;
     const tiles = [
-      { n: s.needCheck, l: '學生機要檢查', sub: '充電車上電量有狀況', c: 'var(--brand)', go: '#todo' },
+      { n: s.needCheck, l: '學生機要檢查', sub: '電量或教育部MDM異常', c: 'var(--brand)', go: '#todo' },
       { n: data.devices.filter((d) => d.kind === 'student' && d.flags.includes('critical') && !d.flags.includes('stale')).length, l: `學生機低於 ${th.critical}%`, sub: '最優先處理', c: 'var(--crit)', go: '#todo' },
       { n: data.devices.filter((d) => d.flags.includes('night')).length, l: '半夜沒充飽', sub: `${nightRange()} 回報不到 ${th.nightFull}%`, c: 'var(--night)', go: '#todo' },
+      { n: netIssue, l: '未上網 / 教網異常', sub: `逾 ${offlineHrs} 時未連網或缺描述檔`, c: '#0284c7', go: '#staleList' },
       { n: lowAll, l: `全校低於 ${th.low}%`, sub: `含老師機・共 ${s.total} 台`, c: 'var(--low)', go: '#carts' },
       { n: s.stale, l: `${staleDays()} 天以上沒回報`, sub: '電量資料已過期', c: 'var(--stale)', go: '#staleList' },
     ];
@@ -396,23 +414,29 @@
     const okCount = list.filter((d) => !d.flags.includes('stale') && (d.battery ?? 0) >= th.low).length;
     const lowCount = list.filter((d) => !d.flags.includes('stale') && (d.battery ?? 0) >= th.critical && (d.battery ?? 0) < th.low).length;
     const critCount = list.filter((d) => !d.flags.includes('stale') && (d.battery ?? 0) < th.critical).length;
+    const offlineCount = list.filter((d) => d.flags.includes('offline')).length;
+    const moeCount = list.filter((d) => d.flags.includes('moeMissing')).length;
     const staleCount = list.filter((d) => d.flags.includes('stale')).length;
     const isAdminShown = document.body.classList.contains('show-admin-detail');
 
     const renderCell = (d) => {
       const isStale = d.flags.includes('stale');
       const isCrit = !isStale && (d.battery ?? 0) < th.critical;
+      const isMoe = !isStale && d.flags.includes('moeMissing');
+      const isOffline = !isStale && d.flags.includes('offline');
       const isFlag = !isStale && d.flags.some((f) => PROBLEM.includes(f));
       const c = color(d);
-      const o = d.flags.includes('night') || d.flags.includes('persist') ? 'var(--night)' : c;
+      const o = d.flags.includes('night') || d.flags.includes('persist')
+        ? 'var(--night)'
+        : (isMoe ? '#7c3aed' : (isOffline ? '#0284c7' : c));
       const firstFlag = d.flags.find((f) => FLAG[f] && f !== 'stale');
-      const cls = isStale ? 'stale' : (isCrit ? 'crit' : (isFlag ? 'flag' : ''));
+      const cls = isStale ? 'stale' : (isCrit ? 'crit' : (isMoe ? 'moe' : (isOffline ? 'offline' : (isFlag ? 'flag' : ''))));
 
-      return `<button class="sc-cell ${cls}" style="--c:${c};--p:${d.battery ?? 0};--o:${o}" data-id="${d.id}" type="button" title="${esc(d.name)}：${d.battery ?? '?'}%（${ago(d.reportedAt)}回報）">
+      return `<button class="sc-cell ${cls}" style="--c:${c};--p:${d.battery ?? 0};--o:${o}" data-id="${d.id}" type="button" title="${esc(d.name)}：${d.battery ?? '?'}%（最後連線：${ago(d.contactAt)}）">
         <span class="sc-slot-no">${slotNo(d)}</span>
         <div class="sc-batt-icon"><div class="sc-batt-fill"></div></div>
         <div class="sc-pct">${d.battery ?? '?'}%</div>
-        ${firstFlag && !isStale ? `<span class="sc-badge-tag">${FLAG[firstFlag].s}</span>` : `<span class="sc-ago">${shortAgo(d.reportedAt)}</span>`}
+        ${firstFlag && !isStale ? `<span class="sc-badge-tag">${FLAG[firstFlag].s}</span>` : `<span class="sc-ago">${shortAgo(d.contactAt || d.reportedAt)}</span>`}
       </button>`;
     };
 
@@ -424,11 +448,13 @@
       <div class="single-cart-board">
         <div class="sc-header">
           <div class="sc-title-group">
-            <h2>🛒 ${esc(label)} iPad 電量（共 ${list.length} 台）</h2>
+            <h2>🛒 ${esc(label)} iPad 電量與連網（共 ${list.length} 台）</h2>
             <div class="sc-pills">
               <span class="sc-pill ok">🟢 ${th.low}% 以上：${okCount} 台</span>
               ${lowCount ? `<span class="sc-pill warn">🟠 ${th.critical}–${th.low - 1}%：${lowCount} 台</span>` : ''}
               ${critCount ? `<span class="sc-pill crit">🔴 低於 ${th.critical}%：${critCount} 台</span>` : ''}
+              ${offlineCount ? `<span class="sc-pill offline">🌐 逾 ${th.offlineHours || 24} 時未上網：${offlineCount} 台</span>` : ''}
+              ${moeCount ? `<span class="sc-pill moe">🟣 缺教育部描述檔：${moeCount} 台</span>` : ''}
               ${staleCount ? `<span class="sc-pill stale">⚪ 超過 ${staleDays()} 天未回報：${staleCount} 台</span>` : ''}
             </div>
           </div>
@@ -477,12 +503,19 @@
     cartsEl.innerHTML = keys.map((k) => {
       const list = groups.get(k).sort((a, b) => (realSlot(a) ?? 999) - (realSlot(b) ?? 999) || a.name.localeCompare(b.name));
       const bad = list.filter((d) => !d.flags.includes('stale') && d.flags.some((f) => PROBLEM.includes(f))).length;
+      const offline = list.filter((d) => d.flags.includes('offline')).length;
       const stale = list.filter((d) => d.flags.includes('stale')).length;
       return `<div class="cart"><div class="cart-head"><h3>${esc(k)}</h3>
-        <span class="sum">${list.length} 台${bad ? `・<b>${bad} 台要注意</b>` : '・正常'}${stale ? `・${stale} 台沒回報` : ''}</span></div>
-        <div class="slots">${list.map((d) => `<button class="slot ${d.flags.includes('stale') ? 'stale' : ''} ${!d.flags.includes('stale') && d.flags.some((f) => PROBLEM.includes(f)) ? 'flag' : ''}"
-          style="--c:${color(d)};--p:${d.battery ?? 0};--o:${d.flags.includes('night') || d.flags.includes('persist') ? 'var(--night)' : color(d)}" data-id="${d.id}" type="button" title="${esc(d.name)}：${d.battery ?? '?'}%（${ago(d.reportedAt)}回報）">
-          <span class="n">${slotNo(d)}</span><span class="v">${d.battery ?? '?'}</span></button>`).join('')}</div></div>`;
+        <span class="sum">${list.length} 台${bad ? `・<b>${bad} 台要注意</b>` : '・正常'}${offline ? `・${offline} 台未上網` : ''}${stale ? `・${stale} 台沒回報` : ''}</span></div>
+        <div class="slots">${list.map((d) => {
+          const ring = d.flags.includes('night') || d.flags.includes('persist')
+            ? 'var(--night)'
+            : (d.flags.includes('moeMissing') ? '#7c3aed' : (d.flags.includes('offline') ? '#0284c7' : color(d)));
+          const hasOutline = !d.flags.includes('stale') && (d.flags.some((f) => PROBLEM.includes(f)) || d.flags.includes('offline'));
+          return `<button class="slot ${d.flags.includes('stale') ? 'stale' : ''} ${hasOutline ? 'flag' : ''}"
+            style="--c:${color(d)};--p:${d.battery ?? 0};--o:${ring}" data-id="${d.id}" type="button" title="${esc(d.name)}：${d.battery ?? '?'}%（最後連線：${ago(d.contactAt)}）">
+            <span class="n">${slotNo(d)}</span><span class="v">${d.battery ?? '?'}</span></button>`;
+        }).join('')}</div></div>`;
     }).join('');
   }
 
@@ -490,15 +523,21 @@
     const staleEl = $('#staleList');
     if (!staleEl) return;
     const devs = activeDevices();
-    const all = devs.filter((d) => d.flags.includes('stale'));
+    const isNetOrStale = (d) => d.flags.includes('stale') || d.flags.includes('offline') || d.flags.includes('moeMissing');
+    const all = devs.filter(isNetOrStale);
     const scopeHint = selectedCart === 'ALL' ? '全部' : `${selectedCart} `;
-    if (!all.length) { staleEl.innerHTML = `<div class="empty">${scopeHint}平板 ${staleDays()} 天內都有回報 👍</div>`; return; }
+    if (!all.length) { staleEl.innerHTML = `<div class="empty">${scopeHint}平板都有正常連網與教育部 MDM 回報 👍</div>`; return; }
     staleEl.innerHTML = cartGroups(devs).map(([label, list]) => {
-      const st = list.filter((d) => d.flags.includes('stale'));
+      const st = list.filter(isNetOrStale);
       if (!st.length) return '';
-      const items = st.map((d) => `<button class="stale-item" data-id="${d.id}" type="button" title="${esc(d.name)}">${d.kind === 'other' ? esc(d.name) : `${slotNo(d)} 號`}<small>${d.battery ?? '?'}%・${ago(d.reportedAt)}</small></button>`).join('');
+      const items = st.map((d) => {
+        const subTag = d.flags.includes('moeMissing')
+          ? '缺教育部描述檔'
+          : (d.flags.includes('offline') ? `未上網・${ago(d.contactAt)}` : `未回報・${ago(d.reportedAt)}`);
+        return `<button class="stale-item" data-id="${d.id}" type="button" title="${esc(d.name)}">${d.kind === 'other' ? esc(d.name) : `${slotNo(d)} 號`}<small>${d.battery ?? '?'}%・${subTag}</small></button>`;
+      }).join('');
       return `<div class="cart stale-cart"><div class="cart-head"><h3>${esc(label)}</h3>
-        <span class="sum">${st.length} 台沒回報・共 ${list.length} 台</span></div>
+        <span class="sum">${st.length} 台未上網/異常・共 ${list.length} 台</span></div>
         <div class="stale-items">${items}</div></div>`;
     }).join('');
   }
@@ -523,18 +562,21 @@
   }
 
   function advice(d) {
+    if (d.flags.includes('moeMissing')) return '這台有連上校內 Wi-Fi 與 Jamf，但未偵測到教育部 MDM 描述檔，教育部載具管理系統會顯示「未上線」。請檢查描述檔或點開教育部管理 App 同步。';
+    if (d.flags.includes('offline')) return `這台已超過 ${data.thresholds.offlineHours || 24} 小時未連上網路（教育部系統也會顯示未上網）。請喚醒平板並確認 Wi-Fi 連線正常。`;
     if (d.flags.includes('stale')) return `這台超過 ${staleDays()} 天沒回報，電量是舊資料。請找到平板，接上充電線開機並連上 Wi-Fi，回報後就會更新。`;
     if (d.flags.includes('night')) return '這台半夜在充電車上卻沒充飽，最可能是：充電線沒插緊、充電線或接頭壞了、或那一格的插座沒電。可以換一條線試試看。';
     if (d.flags.includes('persist')) return `連續兩次回報都低於 ${data.thresholds.low}% 而且沒有回升，表示它沒有在充電。請檢查充電線是否插好、線材是否損壞。`;
     if (d.flags.includes('critical')) return '電量非常低，下一堂課可能撐不住。如果它現在在充電車上，請確認充電線有插好（螢幕應該會出現充電閃電符號）。';
     if (d.flags.includes('low')) return '電量偏低。如果剛下課才放回車上是正常的；若放回車上好幾個小時還是偏低，就要檢查充電線。';
-    return '電量正常 👍';
+    return '電量與連網狀態皆正常 👍';
   }
 
   function openDetail(id) {
     const d = data.devices.find((x) => x.id === id);
     const body = $('#detailBody'), dlg = $('#detail');
     if (!d || !body || !dlg) return;
+    const moeStatus = d.moeProfile === true ? '✅ 已安裝' : (d.moeProfile === false ? '⚠️ 未偵測到' : '—');
     body.innerHTML = `
       <h3>${esc(where(d))}</h3>
       <div class="tags" style="margin-top:6px">${tags(d) || '<span class="tag" style="--t:var(--ok)">正常</span>'}</div>
@@ -543,6 +585,7 @@
         <dt>裝置名稱</dt><dd>${esc(d.name)}</dd>
         <dt>Jamf 使用者</dt><dd>${esc(d.user || '—')}</dd>
         <dt>機型</dt><dd>${esc(d.model)}</dd>
+        <dt>教育部 MDM 描述檔</dt><dd>${moeStatus}</dd>
         <dt>電量回報時間</dt><dd>${when(d.reportedAt)}（${ago(d.reportedAt)}）</dd>
         <dt>最後連線時間</dt><dd>${when(d.contactAt)}（${ago(d.contactAt)}）</dd>
       </dl>
@@ -580,11 +623,11 @@
     if (!data) return;
     const items = todoItems().filter((d) => !isDone(d));
     const scopeText = selectedCart === 'ALL' ? '' : `【${selectedCart}】`;
-    const text = items.length ? [`${scopeText}iPad 電量待檢查（${when(data.generatedAt)}）`, ...items.map((d) => `・${where(d)}：${d.battery}%（${d.flags.filter((f) => FLAG[f]).map((f) => FLAG[f].t).join('、')}）`)].join('\n') : `${scopeText}目前沒有需要檢查的平板`;
+    const text = items.length ? [`${scopeText}iPad 電量與連網待檢查（${when(data.generatedAt)}）`, ...items.map((d) => `・${where(d)}：${d.battery}%（${d.flags.filter((f) => FLAG[f]).map((f) => FLAG[f].t).join('、')}）`)].join('\n') : `${scopeText}目前沒有需要檢查的平板`;
     try { await navigator.clipboard.writeText(text); toast(`已複製 ${items.length} 台的清單，可以貼到 LINE`); } catch { toast('複製失敗，請手動選取'); }
   });
 
-  const MARK = { critical: '危', low: '低', night: '夜', persist: '續', stale: '久' };
+  const MARK = { critical: '危', low: '低', night: '夜', persist: '續', moeMissing: '教', offline: '網', stale: '久' };
   const isProblem = (d) => !d.flags.includes('stale') && d.flags.some((f) => PROBLEM.includes(f));
   const marks = (d) => (d.flags.includes('stale') ? ['stale'] : d.flags.filter((f) => MARK[f])).map((f) => MARK[f]).join('');
   const cartIndex = (label) => { const i = (data.carts || []).indexOf(label); return i < 0 ? 999 : i; };
@@ -612,13 +655,13 @@
     const legend = `<div class="ps-legend">
       <span><i class="ps-ok"></i>${th.low}% 以上</span><span><i class="ps-low"></i>${th.critical}–${th.low - 1}%</span>
       <span><i class="ps-crit"></i>低於 ${th.critical}%</span><span><i class="ps-stale"></i>${staleDays()} 天以上沒回報</span>
-      <span class="ps-key">粗框＋□＝要檢查 危＝低於 ${th.critical}% 低＝低於 ${th.low}% 夜＝半夜沒充飽 續＝連續低電量 久＝很久沒回報</span></div>`;
+      <span class="ps-key">粗框＋□＝要檢查 危＝低於 ${th.critical}% 低＝低於 ${th.low}% 夜＝半夜沒充飽 續＝連續低電量 教＝缺教育部描述檔 網＝逾24時未上網 久＝很久沒回報</span></div>`;
     const rows = todo.map((d) => `<tr>
       <td class="ps-where">${esc(d.cartLabel)}<b>${slotNo(d)} 號</b></td>
       <td class="ps-num">${d.battery ?? '?'}%</td>
       <td>${d.flags.filter((f) => FLAG[f] && f !== 'stale').map((f) => FLAG[f].t).join('、')}</td>
       <td class="ps-small">${esc(d.name)}<br>${when(d.reportedAt)} 回報</td>
-      <td class="ps-checks">□ 換線後會充 □ 換一格會充<br>□ 平板充電孔 □ 其他：＿＿＿＿</td></tr>`).join('');
+      <td class="ps-checks">□ 換線後會充 □ 換一格會充<br>□ 重連Wi-Fi/同步教網 □ 其他：＿＿＿＿</td></tr>`).join('');
     const carts = cartGroups(devs).map(([label, list]) => {
       const bad = list.filter(isProblem).length;
       const stale = list.filter((d) => d.flags.includes('stale')).length;
